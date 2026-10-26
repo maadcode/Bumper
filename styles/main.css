@@ -1,0 +1,1002 @@
+/**
+ * BUMPER - Estilos Visuales (Arena Brawler Vehicular 2D)
+ */
+:root {
+  --bg-abyss: #050811;
+  --bg-panel: rgba(15, 23, 42, 0.88);
+  --bg-card: rgba(30, 41, 59, 0.72);
+  --border-subtle: rgba(148, 163, 184, 0.22);
+  --accent-cyan: #38bdf8;
+  --accent-amber: #f59e0b;
+  --accent-red: #ef4444;
+  --accent-green: #10b981;
+  --accent-purple: #a855f7;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-abyss);
+  color: var(--text-main);
+  font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* Lienzo principal de juego */
+#arena-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  z-index: 1;
+}
+
+/* Botón flotante de sonido */
+.top-utility-bar {
+  position: fixed;
+  top: 14px;
+  left: 16px;
+  z-index: 50;
+}
+
+.btn-utility {
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text-main);
+  border: 1px solid var(--border-subtle);
+  padding: 7px 13px;
+  border-radius: 8px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: all 0.15s ease;
+}
+
+.btn-utility:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(30, 41, 59, 0.95);
+}
+
+/* Capas de pantallas */
+.screen-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.screen-overlay.hidden {
+  display: none !important;
+}
+
+/* ==========================================================================
+   1. PANTALLA DE INICIO (LOBBY MINIMALISTA)
+   ========================================================================== */
+#screen-lobby {
+  background:
+    radial-gradient(circle at 50% 25%, rgba(56, 189, 248, 0.14), transparent 55%),
+    radial-gradient(circle at 80% 80%, rgba(245, 158, 11, 0.1), transparent 50%),
+    linear-gradient(180deg, rgba(5, 8, 17, 0.92), rgba(2, 4, 9, 0.98));
+  overflow-y: auto;
+}
+
+.lobby-container {
+  width: 100%;
+  max-width: 940px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  padding: 26px 32px;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.75), 0 0 40px rgba(56, 189, 248, 0.08);
+  backdrop-filter: blur(14px);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Header y Logo BUMPER */
+.lobby-header {
+  text-align: center;
+}
+
+.bumper-logo {
+  font-size: 3.4rem;
+  font-weight: 900;
+  letter-spacing: 6px;
+  text-transform: uppercase;
+  background: linear-gradient(135deg, #38bdf8 0%, #f8fafc 48%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 18px rgba(56, 189, 248, 0.35));
+  line-height: 1;
+}
+
+.bumper-subtitle {
+  margin-top: 6px;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+/* Campo de Nickname */
+.nickname-section {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.nickname-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--accent-cyan);
+}
+
+.nickname-input {
+  background: rgba(15, 23, 42, 0.95);
+  border: 2px solid rgba(56, 189, 248, 0.4);
+  color: var(--text-main);
+  font-size: 1.05rem;
+  font-weight: 700;
+  padding: 9px 16px;
+  border-radius: 10px;
+  width: 240px;
+  text-align: center;
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+  user-select: text;
+}
+
+.nickname-input:focus {
+  border-color: var(--accent-cyan);
+  box-shadow: 0 0 15px rgba(56, 189, 248, 0.35);
+}
+
+/* Selector de Vehículo (Carrusel visual) */
+.carousel-section {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 18px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.car-tabs {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.car-tab-btn {
+  background: rgba(15, 23, 42, 0.7);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+
+.car-tab-btn.active {
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--text-main);
+  border-color: var(--accent-cyan);
+}
+
+.carousel-body {
+  display: grid;
+  grid-template-columns: 48px 220px 1fr 48px;
+  align-items: center;
+  gap: 18px;
+}
+
+.carousel-arrow {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  font-size: 1.3rem;
+  font-weight: 900;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.carousel-arrow:hover {
+  background: var(--accent-cyan);
+  color: #020617;
+  border-color: var(--accent-cyan);
+  transform: scale(1.06);
+}
+
+.car-preview-wrapper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(9, 13, 22, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-radius: 14px;
+  padding: 10px;
+}
+
+#car-preview-canvas {
+  display: block;
+}
+
+.car-category-badge {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 1.2px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.car-info-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.car-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.car-model-name {
+  font-size: 1.5rem;
+  font-weight: 900;
+  color: var(--text-main);
+}
+
+.car-codename {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--accent-cyan);
+  letter-spacing: 1px;
+}
+
+.car-description {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* Barras de Estadísticas (Peso, Velocidad, Giro) */
+.car-stats-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.stat-row {
+  display: grid;
+  grid-template-columns: 90px 1fr 56px;
+  align-items: center;
+  gap: 10px;
+}
+
+.stat-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #cbd5e1;
+}
+
+.stat-bar-track {
+  height: 10px;
+  background: rgba(15, 23, 42, 0.9);
+  border-radius: 99px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.stat-bar-fill {
+  height: 100%;
+  width: 50%;
+  border-radius: 99px;
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.28s;
+}
+
+.stat-value {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+/* Botones de Modo de Juego */
+.mode-buttons-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.btn-mode {
+  padding: 15px 20px;
+  border-radius: 14px;
+  border: 2px solid transparent;
+  font-size: 1.05rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: all 0.18s ease;
+}
+
+.btn-mode-sub {
+  font-size: 0.75rem;
+  font-weight: 600;
+  opacity: 0.88;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.btn-mode.online {
+  background: linear-gradient(135deg, #0284c7, #2563eb);
+  color: #ffffff;
+  border-color: #38bdf8;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.35);
+}
+
+.btn-mode.online:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(56, 189, 248, 0.5);
+}
+
+.btn-mode.solo {
+  background: linear-gradient(135deg, #d97706, #ea580c);
+  color: #ffffff;
+  border-color: #fbbf24;
+  box-shadow: 0 8px 24px rgba(234, 88, 12, 0.35);
+}
+
+.btn-mode.solo:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 30px rgba(245, 158, 11, 0.5);
+}
+
+/* Guía rápida inferior en el Lobby */
+.lobby-footer-guide {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.guide-block h4 {
+  color: var(--text-main);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  margin-bottom: 5px;
+}
+
+.guide-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.key-pill {
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   2. PANTALLA DE MATCHMAKING ONLINE (10s -> BOT FILL)
+   ========================================================================== */
+#screen-matchmaking {
+  background: rgba(5, 8, 17, 0.9);
+  backdrop-filter: blur(10px);
+}
+
+.matchmaking-card {
+  width: 100%;
+  max-width: 680px;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-cyan);
+  border-radius: 18px;
+  padding: 28px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+}
+
+.mm-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mm-title {
+  font-size: 1.4rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  color: var(--accent-cyan);
+}
+
+.mm-timer-badge {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid var(--accent-amber);
+  color: #fde68a;
+  font-weight: 800;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-size: 0.95rem;
+}
+
+.mm-progress-track {
+  height: 8px;
+  background: rgba(15, 23, 42, 0.95);
+  border-radius: 99px;
+  overflow: hidden;
+}
+
+.mm-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent-cyan), var(--accent-amber));
+  transition: width 0.1s linear;
+}
+
+.mm-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.mm-slot {
+  background: rgba(30, 41, 59, 0.7);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.mm-slot.occupied {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(15, 23, 42, 0.9);
+}
+
+.mm-slot-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 99px;
+}
+
+.mm-slot-badge.human {
+  background: rgba(56, 189, 248, 0.2);
+  color: var(--accent-cyan);
+}
+
+.mm-slot-badge.bot {
+  background: rgba(245, 158, 11, 0.2);
+  color: var(--accent-amber);
+}
+
+.mm-slot-name {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+
+.mm-slot-car {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.mm-slot-spinner {
+  width: 20px;
+  height: 20px;
+  border: 3px solid rgba(148, 163, 184, 0.25);
+  border-top-color: var(--accent-cyan);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ==========================================================================
+   3. HUD DE PARTIDA EN VIVO
+   ========================================================================== */
+#screen-hud {
+  pointer-events: none;
+  z-index: 15;
+  display: block;
+  padding: 0;
+}
+
+/* Barra superior del HUD */
+.hud-top-bar {
+  position: fixed;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  padding: 8px 20px;
+  border-radius: 14px;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+}
+
+.hud-stat-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.hud-stat-label {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.hud-stat-val {
+  font-size: 1.25rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-ring-pill {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  padding: 6px 14px;
+  border-radius: 99px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #e2e8f0;
+}
+
+.hud-ring-pill.danger {
+  background: rgba(153, 27, 27, 0.9);
+  border-color: #f87171;
+  color: #fef2f2;
+  animation: pulseAlert 0.45s infinite alternate;
+}
+
+.hud-ring-pill.final {
+  background: rgba(180, 83, 9, 0.85);
+  border-color: #fbbf24;
+  color: #fffbeb;
+}
+
+@keyframes pulseAlert {
+  from { transform: scale(1); }
+  to { transform: scale(1.05); }
+}
+
+/* Lista lateral derecha de los 6 vehículos */
+.hud-rivals-panel {
+  position: fixed;
+  top: 76px;
+  right: 16px;
+  width: 195px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.rival-card {
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 0.78rem;
+  transition: opacity 0.2s;
+}
+
+.rival-card.is-player {
+  border-color: var(--accent-cyan);
+  background: rgba(15, 23, 42, 0.95);
+}
+
+.rival-card.eliminated {
+  opacity: 0.42;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.rival-top, .rival-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.rival-bottom {
+  margin-top: 3px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.rival-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 5px;
+}
+
+.rival-name {
+  font-weight: 800;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rival-scrap {
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+/* Kill Feed superior izquierdo */
+.hud-killfeed {
+  position: fixed;
+  top: 64px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 310px;
+}
+
+.killfeed-item {
+  background: rgba(15, 23, 42, 0.88);
+  border-left: 3px solid var(--accent-amber);
+  padding: 6px 11px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  color: #e2e8f0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.kf-killer {
+  font-weight: 800;
+  color: var(--accent-cyan);
+}
+
+.kf-victim {
+  font-weight: 800;
+  color: var(--accent-red);
+}
+
+/* Anuncio central (Cuenta regresiva y Avisos de Colapso) */
+.hud-center-banner {
+  position: fixed;
+  top: 24%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 2.5rem;
+  font-weight: 900;
+  text-align: center;
+  text-transform: uppercase;
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.9);
+  letter-spacing: 2px;
+  pointer-events: none;
+}
+
+/* Panel Inferior del Jugador: Medidor de Chatarra (0%-200%) y Ranura Única de Habilidad */
+.hud-bottom-dashboard {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.scrap-meter-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 10px 18px;
+  min-width: 280px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  backdrop-filter: blur(8px);
+}
+
+.scrap-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.scrap-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+}
+
+.scrap-percentage {
+  font-size: 1.8rem;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.scrap-bar-outer {
+  height: 9px;
+  background: rgba(2, 6, 23, 0.9);
+  border-radius: 99px;
+  overflow: hidden;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.scrap-bar-inner {
+  height: 100%;
+  width: 0%;
+  transition: width 0.15s ease;
+}
+
+.scrap-sub-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.drift-badge {
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.8);
+  color: #64748b;
+}
+
+.drift-badge.active {
+  background: var(--accent-amber);
+  color: #020617;
+}
+
+/* Ranura Única de Habilidad */
+.ability-slot-card {
+  background: var(--bg-panel);
+  border: 2px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 10px 16px;
+  min-width: 225px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  backdrop-filter: blur(8px);
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.ability-slot-card.has-ability {
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.25);
+}
+
+.ability-icon-box {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background: rgba(2, 6, 23, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.55rem;
+}
+
+.ability-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ability-slot-label {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.ability-name {
+  font-size: 0.96rem;
+  font-weight: 900;
+  color: var(--text-main);
+}
+
+.ability-hint {
+  font-size: 0.72rem;
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   4. PANTALLA DE FIN (POST-PARTIDA)
+   ========================================================================== */
+#screen-gameover {
+  background: rgba(2, 4, 9, 0.86);
+  backdrop-filter: blur(12px);
+}
+
+.gameover-card {
+  width: 100%;
+  max-width: 580px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 22px;
+  padding: 32px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  box-shadow: 0 25px 65px rgba(0, 0, 0, 0.85);
+}
+
+.gameover-banner {
+  font-size: 2.3rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  padding: 12px 20px;
+  border-radius: 14px;
+}
+
+.gameover-banner.victory {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(56, 189, 248, 0.25));
+  border: 2px solid var(--accent-green);
+  color: #6ee7b7;
+}
+
+.gameover-banner.defeat {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.22), rgba(245, 158, 11, 0.18));
+  border: 2px solid var(--accent-red);
+  color: #fca5a5;
+}
+
+.gameover-subtitle {
+  font-size: 0.92rem;
+  color: var(--text-muted);
+  margin-top: -8px;
+}
+
+/* Resumen rápido (Kills, Tiempo sobrevivido, Daño por choque infligido %) */
+.summary-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.summary-box {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  padding: 16px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.summary-val {
+  font-size: 1.85rem;
+  font-weight: 900;
+  color: var(--accent-cyan);
+}
+
+.summary-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.gameover-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.btn-action {
+  padding: 14px 18px;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  cursor: pointer;
+  border: 2px solid transparent;
+  transition: all 0.16s ease;
+}
+
+.btn-action.primary {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #ffffff;
+  border-color: #34d399;
+}
+
+.btn-action.primary:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 25px rgba(16, 185, 129, 0.4);
+}
+
+.btn-action.secondary {
+  background: rgba(30, 41, 59, 0.9);
+  color: var(--text-main);
+  border-color: var(--border-subtle);
+}
+
+.btn-action.secondary:hover {
+  border-color: var(--accent-cyan);
+  background: rgba(51, 65, 85, 0.95);
+}
+
+/* Responsividad para pantallas compactas */
+@media (max-width: 760px) {
+  .carousel-body {
+    grid-template-columns: 40px 1fr 40px;
+  }
+  .car-preview-wrapper {
+    grid-column: 1 / -1;
+  }
+  .mode-buttons-row,
+  .lobby-footer-guide,
+  .summary-stats-grid,
+  .gameover-actions {
+    grid-template-columns: 1fr;
+  }
+  .hud-rivals-panel {
+    display: none;
+  }
+}
