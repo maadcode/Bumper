@@ -1,7 +1,10 @@
 /**
- * BUMPER - Controlador Principal del Juego, Bucle de Partida, Entradas, Sincronización Online y UI
+ * BUMPER - Controlador Principal del Juego, Bucle de Partida, Entradas,
+ * Persistencia ante Recargas (F5), Migración Automática de Host y UI
  */
 window.Bumper = window.Bumper || {};
+
+const ACTIVE_MATCH_STORAGE_KEY = 'bumper_active_match_v1';
 
 class BumperGame {
   constructor() {
@@ -19,6 +22,8 @@ class BumperGame {
     this.state = 'lobby'; // 'lobby' | 'matchmaking' | 'countdown' | 'playing' | 'ending' | 'gameover'
     this.isOnlineMatch = false;
     this.isOnlineHost = true;
+    this.currentRoomId = null;
+    this.currentRoster = [];
 
     this.vehicles = [];
     this.playerVehicle = null;
@@ -26,6 +31,7 @@ class BumperGame {
     this.countdownTimer = 0;
     this.lastCountdownBeep = -1;
     this.endDelayTimer = 0;
+    this.saveSessionAccumulator = 0;
 
     // Teclas presionadas
     this.keys = {};
@@ -36,6 +42,11 @@ class BumperGame {
     this.bindEvents();
     this.setupNetworkCallbacks();
     this.updateCarouselUI();
+
+    // Si el jugador recargó la página (F5) o tuvo un microcorte en mitad de una partida,
+    // restaurar automáticamente su sesión en lugar de sacarlo al lobby
+    this.tryRestoreActiveMatchSession();
+
     this.startMainLoop();
   }
 
@@ -47,7 +58,6 @@ class BumperGame {
     this.renderer = new window.Bumper.Renderer(this.arenaCanvas);
     this.renderer.resize();
 
-    // Pantallas
     this.screens = {
       lobby: document.getElementById('screen-lobby'),
       matchmaking: document.getElementById('screen-matchmaking'),
@@ -55,13 +65,11 @@ class BumperGame {
       gameover: document.getElementById('screen-gameover')
     };
 
-    // Elementos del Lobby
     this.nicknameInput = document.getElementById('nickname-input');
     if (this.nicknameInput) {
       this.nicknameInput.value = this.playerNickname;
     }
 
-    // Elementos del HUD
     this.hudElements = {
       timer: document.getElementById('hud-timer'),
       alive: document.getElementById('hud-alive'),
@@ -88,6 +96,7 @@ class BumperGame {
       if (!this.isOnlineMatch || !this.isOnlineHost) return;
       const remoteCar = this.vehicles.find(v => v.id === peerId);
       if (remoteCar && !remoteCar.eliminated) {
+        remoteCar.lastRemoteInputTime = Date.now();
         remoteCar.input.throttle = input.throttle || 0;
         remoteCar.input.steer = input.steer || 0;
         remoteCar.input.handbrake = !!input.handbrake;
@@ -97,10 +106,20 @@ class BumperGame {
       }
     };
 
+    // Cuando un jugador vuelve a entrar tras recargar (REJOIN_REQUEST), el Host actual le envía el estado inmediato
+    net.onRejoinSyncRequested = () => {
+      if (this.isOnlineMatch && this.isOnlineHost) {
+        this.broadcastHostWorldState();
+      }
+    };
+
     // Los Clientes reciben el estado autoritativo de la partida enviado por el Host
     net.onWorldStateCallback = (state) => {
-      if (!this.isOnlineMatch || this.isOnlineHost) return;
-      this.applyAuthoritativeWorldState(state);
+      if (!this.isOnlineMatch) return;
+      this.isOnlineHost = net.isHost;
+      if (!this.isOnlineHost) {
+        this.applyAuthoritativeWorldState(state, false);
+      }
     };
 
     // Los Clientes reciben eventos (eliminaciones, ondas de choque, avisos de anillo)
@@ -110,13 +129,14 @@ class BumperGame {
       if (evt.kind === 'ELIMINATED') {
         const victim = this.vehicles.find(v => v.id === evt.victimId);
         const killer = evt.killerId ? this.vehicles.find(v => v.id === evt.killerId) : null;
-        if (victim) {
+        if (victim && !victim.eliminated) {
           victim.eliminated = true;
           victim.eliminationOrder = evt.eliminationOrder;
           window.Bumper.Audio.playFallElimination();
           this.particles.spawnBurst(victim.x, victim.y, '#ef4444', 28, 220);
           this.particles.spawnFloatingText(victim.x, victim.y, '¡ELIMINADO!', '#ef4444');
           this.addKillFeedMessage(victim, killer);
+          this.saveMatchSessionToStorage();
           this.checkMatchEndConditions();
         }
       } else if (evt.kind === 'RING_WARNING') {
@@ -139,9 +159,15 @@ class BumperGame {
       if (this.renderer) this.renderer.resize();
     });
 
-    // Si la ventana pierde el foco, limpiar teclas para que un auto no se quede acelerando solo
     window.addEventListener('blur', () => {
       this.keys = {};
+    });
+
+    // Guardar instantánea exacta justo antes de recargar la página (F5)
+    window.addEventListener('beforeunload', () => {
+      if (this.state === 'countdown' || this.state === 'playing' || this.state === 'ending' || this.state === 'gameover') {
+        this.saveMatchSessionToStorage();
+      }
     });
 
     // Teclado
@@ -183,7 +209,6 @@ class BumperGame {
       this.keys[e.code] = false;
     });
 
-    // Input de Nickname (guardado en sessionStorage por pestaña y localStorage general)
     if (this.nicknameInput) {
       this.nicknameInput.addEventListener('input', (e) => {
         const val = e.target.value.trim();
@@ -193,7 +218,6 @@ class BumperGame {
       });
     }
 
-    // Botones del Carrusel de Vehículos
     const prevBtn = document.getElementById('btn-prev-car');
     const nextBtn = document.getElementById('btn-next-car');
     if (prevBtn) prevBtn.addEventListener('click', () => this.changeVehicleSelection(-1));
@@ -210,7 +234,6 @@ class BumperGame {
       });
     });
 
-    // Botones de Modo de Juego (Lobby)
     const btnSolo = document.getElementById('btn-mode-solo');
     const btnOnline = document.getElementById('btn-mode-online');
     if (btnSolo) {
@@ -226,7 +249,6 @@ class BumperGame {
       });
     }
 
-    // Botones de Matchmaking Online
     const btnForceStartMM = document.getElementById('btn-force-start-mm');
     if (btnForceStartMM) {
       btnForceStartMM.addEventListener('click', () => {
@@ -238,6 +260,7 @@ class BumperGame {
     if (btnCancelMM) {
       btnCancelMM.addEventListener('click', () => {
         window.Bumper.Network.cancelMatchmaking();
+        this.clearSavedMatchSession();
         this.showScreen('lobby');
         this.state = 'lobby';
       });
@@ -250,25 +273,105 @@ class BumperGame {
     if (btnPlayAgain) {
       btnPlayAgain.addEventListener('click', () => {
         window.Bumper.Audio.init();
+        this.clearSavedMatchSession();
         window.Bumper.Network.leaveMatch();
         this.startMode(this.lastGameMode);
       });
     }
     if (btnMainMenu) {
       btnMainMenu.addEventListener('click', () => {
+        this.clearSavedMatchSession();
         window.Bumper.Network.leaveMatch();
         this.state = 'lobby';
         this.showScreen('lobby');
       });
     }
 
-    // Botón de Sonido
     const btnAudio = document.getElementById('btn-toggle-audio');
     if (btnAudio) {
       btnAudio.addEventListener('click', () => {
         const muted = window.Bumper.Audio.toggleMute();
         btnAudio.textContent = muted ? '🔇 Sonido: OFF' : '🔊 Sonido: ON';
       });
+    }
+  }
+
+  // Guarda el estado actual de la partida en sessionStorage para sobrevivir a F5 / recargas
+  saveMatchSessionToStorage() {
+    try {
+      if (typeof sessionStorage === 'undefined') return;
+      const snapshot = {
+        savedAt: Date.now(),
+        lastGameMode: this.lastGameMode,
+        isOnlineMatch: this.isOnlineMatch,
+        roomId: this.currentRoomId,
+        roster: this.currentRoster,
+        worldState: this.serializeWorldState()
+      };
+      sessionStorage.setItem(ACTIVE_MATCH_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch (e) {}
+  }
+
+  clearSavedMatchSession() {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.removeItem(ACTIVE_MATCH_STORAGE_KEY);
+      }
+    } catch (e) {}
+  }
+
+  // Si el usuario recarga la página (F5) estando en una partida, la restaura y reconecta al instante
+  tryRestoreActiveMatchSession() {
+    try {
+      if (typeof sessionStorage === 'undefined') return false;
+      const raw = sessionStorage.getItem(ACTIVE_MATCH_STORAGE_KEY);
+      if (!raw) return false;
+
+      const saved = JSON.parse(raw);
+      if (!saved || !saved.roster || !saved.worldState) return false;
+
+      // Expirar sesiones de hace más de 3 minutos
+      if (Date.now() - saved.savedAt > 180000) {
+        this.clearSavedMatchSession();
+        return false;
+      }
+
+      this.lastGameMode = saved.lastGameMode || 'online';
+      this.isOnlineMatch = !!saved.isOnlineMatch;
+      this.currentRoomId = saved.roomId || ('room_' + window.Bumper.Network.localPeerId);
+      this.currentRoster = saved.roster;
+
+      // Reconstruir vehículos y mapa con el roster guardado
+      this.launchMatchWithRoster(
+        saved.roster,
+        this.isOnlineMatch,
+        !this.isOnlineMatch, // Si es Online, empezamos como Cliente durante 350ms pidiendo el estado actual al resto
+        this.currentRoomId,
+        true // Restauración sin cuenta regresiva de 3s
+      );
+
+      // Aplicar el último estado conocido y descontar el tiempo transcurrido durante la recarga
+      const elapsedReloadSec = Math.max(0, (Date.now() - saved.savedAt) / 1000);
+      this.applyAuthoritativeWorldState(saved.worldState, true);
+      this.matchTimeRemaining = Math.max(0, this.matchTimeRemaining - elapsedReloadSec);
+
+      // Si es partida Online, reconectar a la sala para recibir la posición real actual
+      // (por si otro jugador o bot nos empujó o eliminó mientras recargábamos)
+      if (this.isOnlineMatch) {
+        window.Bumper.Network.rejoinActiveMatch(this.currentRoomId, this.currentRoster);
+      }
+
+      // Si nuestro auto ya había sido eliminado o la partida había terminado, mostrar Pantalla de Fin directamente
+      const alive = this.vehicles.filter(v => !v.eliminated);
+      if ((this.playerVehicle && this.playerVehicle.eliminated) || alive.length <= 1 || this.matchTimeRemaining <= 0) {
+        this.showGameOverScreen();
+      } else {
+        this.showCenterBanner('🔄 RECONECTADO A LA PARTIDA', '#38bdf8', 1500);
+      }
+
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -377,7 +480,7 @@ class BumperGame {
       this.isOnlineMatch = false;
       this.isOnlineHost = true;
       const roster = this.buildSoloRoster(this.playerNickname, selectedModel.id);
-      this.launchMatchWithRoster(roster, false, true);
+      this.launchMatchWithRoster(roster, false, true, 'solo_room', false);
     } else if (mode === 'online') {
       this.state = 'matchmaking';
       this.showScreen('matchmaking');
@@ -385,7 +488,7 @@ class BumperGame {
       window.Bumper.Network.startMatchmaking(
         { name: this.playerNickname, modelId: selectedModel.id },
         (status) => this.updateMatchmakingUI(status),
-        (finalRoster, filledWithBots, isHost) => {
+        (finalRoster, filledWithBots, isHost, roomId) => {
           const statusMsg = document.getElementById('mm-status-text');
           if (statusMsg) {
             statusMsg.textContent = filledWithBots
@@ -394,9 +497,9 @@ class BumperGame {
           }
           setTimeout(() => {
             if (this.state === 'matchmaking') {
-              this.launchMatchWithRoster(finalRoster, true, isHost);
+              this.launchMatchWithRoster(finalRoster, true, isHost, roomId, false);
             }
-          }, 500);
+          }, 450);
         }
       );
     }
@@ -405,7 +508,7 @@ class BumperGame {
   buildSoloRoster(playerName, playerModelId) {
     const roster = [
       {
-        id: 'player_1',
+        id: window.Bumper.Network.localPeerId,
         name: playerName,
         modelId: playerModelId,
         isPlayer: true,
@@ -479,9 +582,11 @@ class BumperGame {
     }
   }
 
-  launchMatchWithRoster(roster, isOnlineMatch = false, isOnlineHost = true) {
+  launchMatchWithRoster(roster, isOnlineMatch = false, isOnlineHost = true, roomId = null, skipCountdown = false) {
     this.isOnlineMatch = isOnlineMatch;
     this.isOnlineHost = isOnlineHost;
+    this.currentRoomId = roomId || window.Bumper.Network.roomId || 'room_default';
+    this.currentRoster = roster;
 
     this.map.reset();
     this.particles.reset();
@@ -501,7 +606,7 @@ class BumperGame {
       const spawnY = Math.sin(angleFromCenter) * spawnRadius;
       const facingCenterAngle = angleFromCenter + Math.PI;
 
-      const isLocalHuman = isOnlineMatch ? (entry.id === myPeerId) : !!entry.isPlayer;
+      const isLocalHuman = (entry.id === myPeerId) || (!isOnlineMatch && !!entry.isPlayer);
       const isAIBot = !!entry.isBot;
 
       const palette = this.cfg.PLAYER_PALETTES[i % this.cfg.PLAYER_PALETTES.length];
@@ -510,7 +615,7 @@ class BumperGame {
         name: entry.name,
         modelId: entry.modelId,
         isPlayer: isLocalHuman,
-        isBot: isAIBot, // IMPORTANTE: los jugadores humanos remotos tienen isBot = false para que la IA no los controle
+        isBot: isAIBot,
         palette,
         x: spawnX,
         y: spawnY,
@@ -518,6 +623,7 @@ class BumperGame {
       });
 
       vehicle.isRemoteHuman = !isLocalHuman && !isAIBot;
+      vehicle.lastRemoteInputTime = Date.now();
       this.vehicles.push(vehicle);
 
       if (isLocalHuman) {
@@ -534,12 +640,20 @@ class BumperGame {
       this.hudElements.killFeed.innerHTML = '';
     }
 
-    this.state = 'countdown';
-    this.countdownTimer = 3.0;
-    this.lastCountdownBeep = 4;
     this.showScreen('hud');
-    this.showCenterBanner('3', '#38bdf8');
-    window.Bumper.Audio.playCountdownBeep(false);
+
+    if (skipCountdown) {
+      this.state = 'playing';
+      this.countdownTimer = 0;
+    } else {
+      this.state = 'countdown';
+      this.countdownTimer = 3.0;
+      this.lastCountdownBeep = 4;
+      this.showCenterBanner('3', '#38bdf8');
+      window.Bumper.Audio.playCountdownBeep(false);
+    }
+
+    this.saveMatchSessionToStorage();
     this.updateHUD();
   }
 
@@ -597,7 +711,6 @@ class BumperGame {
     this.playerVehicle.input.steer = steer;
     this.playerVehicle.input.handbrake = !!space;
 
-    // Si estamos en partida Online y somos Cliente, enviar nuestras teclas al Host en tiempo real
     if (this.isOnlineMatch && !this.isOnlineHost) {
       window.Bumper.Network.sendPlayerInput({
         throttle,
@@ -609,11 +722,8 @@ class BumperGame {
     }
   }
 
-  // Serializa el estado del mundo desde el Host para enviarlo a los demás jugadores reales
-  broadcastHostWorldState() {
-    if (!this.isOnlineMatch || !this.isOnlineHost) return;
-
-    const state = {
+  serializeWorldState() {
+    return {
       matchTimeRemaining: this.matchTimeRemaining,
       map: {
         currentRing: this.map.currentRing,
@@ -634,6 +744,7 @@ class BumperGame {
           x: Math.round(p.x),
           y: Math.round(p.y),
           radius: p.radius,
+          ownerId: p.ownerId,
           lifetime: p.lifetime,
           maxLifetime: p.maxLifetime,
           seed: p.seed
@@ -657,15 +768,19 @@ class BumperGame {
         damageDealt: v.damageDealt,
         survivalTime: v.survivalTime,
         isDrifting: v.isDrifting,
-        supportRatio: v.supportRatio
+        supportRatio: v.supportRatio,
+        lastAttackerId: v.lastAttackerId,
+        lastHitTimer: v.lastHitTimer
       }))
     };
-
-    window.Bumper.Network.sendWorldState(state);
   }
 
-  // Aplica en los Clientes el estado autoritativo recibido del Host
-  applyAuthoritativeWorldState(state) {
+  broadcastHostWorldState() {
+    if (!this.isOnlineMatch || !this.isOnlineHost) return;
+    window.Bumper.Network.sendWorldState(this.serializeWorldState());
+  }
+
+  applyAuthoritativeWorldState(state, snapImmediately = false) {
     if (!state) return;
 
     this.matchTimeRemaining = state.matchTimeRemaining;
@@ -675,6 +790,7 @@ class BumperGame {
       this.map.shrinkTimer = state.map.shrinkTimer;
       this.map.warningActive = state.map.warningActive;
       this.map.warningTimer = state.map.warningTimer;
+      this.map.syncTilesToRingState(state.map.currentRing, state.map.warningActive);
       this.map.crates = state.map.crates || [];
       this.map.oilPuddles = state.map.oilPuddles || [];
     }
@@ -685,9 +801,13 @@ class BumperGame {
         const localV = this.vehicles.find(v => v.id === sv.id);
         if (!localV) continue;
 
-        // Interpolación suave de posición para que se vea fluido a 60fps
-        localV.x = localV.x + (sv.x - localV.x) * 0.55;
-        localV.y = localV.y + (sv.y - localV.y) * 0.55;
+        if (snapImmediately || Math.hypot(sv.x - localV.x, sv.y - localV.y) > 120) {
+          localV.x = sv.x;
+          localV.y = sv.y;
+        } else {
+          localV.x = localV.x + (sv.x - localV.x) * 0.55;
+          localV.y = localV.y + (sv.y - localV.y) * 0.55;
+        }
         localV.angle = sv.angle;
         localV.vx = sv.vx;
         localV.vy = sv.vy;
@@ -703,9 +823,12 @@ class BumperGame {
         localV.survivalTime = sv.survivalTime;
         localV.isDrifting = sv.isDrifting;
         localV.supportRatio = sv.supportRatio;
+        localV.lastAttackerId = sv.lastAttackerId || null;
+        localV.lastHitTimer = sv.lastHitTimer || 0;
       }
     }
 
+    this.saveMatchSessionToStorage();
     this.checkMatchEndConditions();
   }
 
@@ -725,10 +848,8 @@ class BumperGame {
 
     requestAnimationFrame(loop);
 
-    // Keep-alive en segundo plano: si estás probando Multijugador con 2 pestañas abiertas en la misma PC
-    // y la pestaña del Host queda detrás o en segundo plano, este reloj mantiene la física corriendo a 30Hz.
     setInterval(() => {
-      if (document.hidden && (this.state === 'matchmaking' || this.state === 'countdown' || this.state === 'playing')) {
+      if (document.hidden && this.state !== 'lobby') {
         stepSimulation(performance.now());
       }
     }, 33);
@@ -743,6 +864,12 @@ class BumperGame {
     if (this.state === 'matchmaking') {
       window.Bumper.Network.update(dt);
       return;
+    }
+
+    // Verificar en todo momento si el Host sigue activo o si debemos asumir el mando (Failover sin cuelgues)
+    if (this.isOnlineMatch) {
+      window.Bumper.Network.checkHostAlive(dt);
+      this.isOnlineHost = window.Bumper.Network.isHost;
     }
 
     if (this.state === 'countdown') {
@@ -764,49 +891,73 @@ class BumperGame {
       return;
     }
 
-    if (this.state === 'playing' || this.state === 'ending') {
-      this.processPlayerInput();
+    if (this.state === 'playing' || this.state === 'ending' || this.state === 'gameover') {
+      if (this.state === 'playing') {
+        this.processPlayerInput();
+      }
 
-      // Si es partida Solitaria o somos el Host de la partida Online, ejecutamos la simulación autoritativa
+      const aliveCountNow = this.vehicles.filter(v => !v.eliminated).length;
+      const matchStillActive = aliveCountNow > 1 && this.matchTimeRemaining > 0;
+
       if (!this.isOnlineMatch || this.isOnlineHost) {
-        if (this.state === 'playing') {
+        if (this.state === 'playing' || (this.state === 'gameover' && matchStillActive)) {
           this.matchTimeRemaining = Math.max(0, this.matchTimeRemaining - dt);
         }
 
-        // IA solo controla a los Bots (isBot === true), nunca a jugadores humanos
-        window.Bumper.AI.updateAll(dt, this.vehicles, this.map);
-
-        this.map.update(
-          dt,
-          (ringIdx) => {
-            this.showCenterBanner('⚠ ¡ANILLO EXTERIOR EN PELIGRO! (3s)', '#ef4444', 2600);
-            window.Bumper.Network.sendGameEvent({ kind: 'RING_WARNING', ringIndex: ringIdx });
-          },
-          (newRing) => {
-            const remainingSide = this.cfg.GRID_SIZE - newRing * 2;
-            this.renderer.triggerShake(10);
-            this.showCenterBanner(`¡PLATAFORMA REDUCIDA A ${remainingSide}x${remainingSide}!`, '#f59e0b', 2000);
-            window.Bumper.Network.sendGameEvent({ kind: 'RING_COLLAPSE', ringIndex: newRing });
-          }
-        );
-
+        // Si un jugador remoto se desconectó o recargó, poner su volante/acelerador en neutro
+        // pero su auto permanece físicamente en la plataforma para poder ser empujado por jugadores o bots
+        const nowMs = Date.now();
         for (let i = 0; i < this.vehicles.length; i++) {
-          this.vehicles[i].update(dt, this.map, this.vehicles, this.particles);
+          const v = this.vehicles[i];
+          if (v.isRemoteHuman && !v.eliminated && nowMs - (v.lastRemoteInputTime || 0) > 450) {
+            v.input.throttle = 0;
+            v.input.steer = 0;
+            v.input.handbrake = false;
+            v.input.useAbility = false;
+          }
         }
 
-        window.Bumper.Physics.update(dt, this.vehicles, this.map, this.particles, {
-          onScreenShake: (amt) => this.renderer.triggerShake(amt),
-          onVehicleEliminated: (victim, killer) => {
-            this.addKillFeedMessage(victim, killer);
-            window.Bumper.Network.sendGameEvent({
-              kind: 'ELIMINATED',
-              victimId: victim.id,
-              killerId: killer ? killer.id : null,
-              eliminationOrder: victim.eliminationOrder
-            });
-            this.checkMatchEndConditions();
+        if (matchStillActive || this.state !== 'gameover') {
+          // IA mueve a todos los Bots (y los bots también pueden empujar autos de jugadores desconectados)
+          window.Bumper.AI.updateAll(dt, this.vehicles, this.map);
+
+          this.map.update(
+            dt,
+            (ringIdx) => {
+              if (this.state === 'playing') {
+                this.showCenterBanner('⚠ ¡ANILLO EXTERIOR EN PELIGRO! (3s)', '#ef4444', 2600);
+              }
+              window.Bumper.Network.sendGameEvent({ kind: 'RING_WARNING', ringIndex: ringIdx });
+            },
+            (newRing) => {
+              const remainingSide = this.cfg.GRID_SIZE - newRing * 2;
+              this.renderer.triggerShake(10);
+              if (this.state === 'playing') {
+                this.showCenterBanner(`¡PLATAFORMA REDUCIDA A ${remainingSide}x${remainingSide}!`, '#f59e0b', 2000);
+              }
+              window.Bumper.Network.sendGameEvent({ kind: 'RING_COLLAPSE', ringIndex: newRing });
+            }
+          );
+
+          for (let i = 0; i < this.vehicles.length; i++) {
+            this.vehicles[i].update(dt, this.map, this.vehicles, this.particles);
           }
-        });
+
+          window.Bumper.Physics.update(dt, this.vehicles, this.map, this.particles, {
+            onScreenShake: (amt) => this.renderer.triggerShake(amt),
+            onVehicleEliminated: (victim, killer) => {
+              this.addKillFeedMessage(victim, killer);
+              window.Bumper.Network.sendGameEvent({
+                kind: 'ELIMINATED',
+                victimId: victim.id,
+                killerId: killer ? killer.id : null,
+                eliminationOrder: victim.eliminationOrder
+              });
+              this.saveMatchSessionToStorage();
+              this.checkMatchEndConditions();
+            }
+          });
+        }
 
         if (this.state === 'playing' && this.matchTimeRemaining <= 0) {
           this.resolveTimeLimitEnd();
@@ -814,10 +965,16 @@ class BumperGame {
 
         this.broadcastHostWorldState();
       } else {
-        // En los Clientes: predecir movimiento local entre paquetes para respuesta inmediata
         for (let i = 0; i < this.vehicles.length; i++) {
           this.vehicles[i].update(dt, this.map, this.vehicles, this.particles);
         }
+      }
+
+      // Guardar sesión periódicamente cada 0.4s para que si recarga o hay corte no pierda la partida
+      this.saveSessionAccumulator += dt;
+      if (this.saveSessionAccumulator >= 0.4) {
+        this.saveSessionAccumulator = 0;
+        this.saveMatchSessionToStorage();
       }
 
       if (this.state === 'ending') {
@@ -829,7 +986,9 @@ class BumperGame {
 
       this.particles.update(dt);
       this.renderer.render(dt, this.map, this.vehicles, this.particles);
-      this.updateHUD();
+      if (this.state !== 'gameover') {
+        this.updateHUD();
+      }
     }
   }
 
@@ -838,14 +997,14 @@ class BumperGame {
 
     const alive = this.vehicles.filter(v => !v.eliminated);
 
-    // 1. Si el jugador local fue eliminado, mostrar su puesto (#X de 6)
+    // 1. Si el jugador local fue eliminado (incluso mientras estaba desconectado/recargando), mostrar su puesto (#X de 6)
     if (this.playerVehicle && this.playerVehicle.eliminated) {
       if (alive.length === 1) {
         alive[0].eliminationOrder = 1;
       }
       this.state = 'ending';
-      this.endDelayTimer = 1.15;
-      this.showCenterBanner(`¡ELIMINADO! (PUESTO #${this.playerVehicle.eliminationOrder})`, '#ef4444', 1100);
+      this.endDelayTimer = 1.05;
+      this.showCenterBanner(`¡ELIMINADO! (PUESTO #${this.playerVehicle.eliminationOrder || alive.length + 1})`, '#ef4444', 1050);
       return;
     }
 
@@ -855,8 +1014,8 @@ class BumperGame {
         alive[0].eliminationOrder = 1;
       }
       this.state = 'ending';
-      this.endDelayTimer = 1.25;
-      this.showCenterBanner('¡ÚLTIMO EN PIE!', '#10b981', 1200);
+      this.endDelayTimer = 1.15;
+      this.showCenterBanner('¡ÚLTIMO EN PIE!', '#10b981', 1150);
     }
   }
 

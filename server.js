@@ -1,6 +1,7 @@
 /**
- * BUMPER - Servidor HTTP + Servidor WebSocket Multijugador (Cero Dependencias)
- * Permite jugar en múltiples pestañas, distintos navegadores o en red local (LAN).
+ * BUMPER - Servidor HTTP + Servidor WebSocket Multijugador Resiliente (Cero Dependencias)
+ * Permite jugar en múltiples pestañas, distintos navegadores o en red local / Internet,
+ * manteniendo el estado de la sala ante recargas de página (F5) o microcortes de red.
  */
 const http = require('http');
 const fs = require('fs');
@@ -46,10 +47,10 @@ const server = http.createServer((req, res) => {
 });
 
 // ============================================================================
-// Servidor WebSocket RFC 6455 nativo (sin librerías externas)
-// Retransmite paquetes en tiempo real entre todos los clientes conectados
+// Servidor WebSocket RFC 6455 nativo con caché de estado de sala para reconexiones
 // ============================================================================
 const clients = new Set();
+const roomStateCache = new Map(); // roomId -> { lastWorldStatePacket, updatedAt }
 
 server.on('upgrade', (req, socket) => {
   const key = req.headers['sec-websocket-key'];
@@ -89,7 +90,6 @@ server.on('upgrade', (req, socket) => {
       let offset = 2;
 
       if (opcode === 0x08) {
-        // Close frame
         clients.delete(socket);
         socket.end();
         return;
@@ -123,11 +123,10 @@ server.on('upgrade', (req, socket) => {
       buffer = buffer.subarray(offset + maskLength + payloadLen);
 
       if (opcode === 0x01) {
-        // Texto JSON recibido -> retransmitir a los demás clientes conectados
         const text = payload.toString('utf8');
+        handleIncomingText(socket, text);
         broadcastToOthers(socket, text);
       } else if (opcode === 0x09) {
-        // Ping -> responder Pong
         sendFrame(socket, payload, 0x0a);
       }
     }
@@ -136,6 +135,25 @@ server.on('upgrade', (req, socket) => {
   socket.on('close', () => clients.delete(socket));
   socket.on('error', () => clients.delete(socket));
 });
+
+function handleIncomingText(socket, text) {
+  try {
+    const msg = JSON.parse(text);
+    if (!msg) return;
+
+    if (msg.type === 'WORLD_STATE' && msg.roomId) {
+      roomStateCache.set(msg.roomId, {
+        packetText: text,
+        updatedAt: Date.now()
+      });
+    } else if (msg.type === 'REJOIN_REQUEST' && msg.roomId) {
+      const cached = roomStateCache.get(msg.roomId);
+      if (cached && Date.now() - cached.updatedAt < 120000) {
+        sendFrame(socket, Buffer.from(cached.packetText, 'utf8'), 0x01);
+      }
+    }
+  } catch (e) {}
+}
 
 function sendFrame(socket, dataBuffer, opcode = 0x01) {
   if (socket.destroyed) return;

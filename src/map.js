@@ -303,6 +303,27 @@ class BumperMap {
     }
   }
 
+  syncTilesToRingState(currentRing, warningActive) {
+    for (let r = 0; r < this.gridSize; r++) {
+      for (let c = 0; c < this.gridSize; c++) {
+        const tile = this.tiles[r][c];
+        if (tile.ringIndex < currentRing) {
+          if (tile.state !== 'falling' && tile.state !== 'void') {
+            tile.state = 'void';
+            tile.fallProgress = 1;
+          }
+        } else if (tile.ringIndex === currentRing && warningActive) {
+          if (tile.state === 'intact') {
+            tile.state = 'warning';
+          }
+        } else {
+          tile.state = 'intact';
+          tile.fallProgress = 0;
+        }
+      }
+    }
+  }
+
   collapseRing(ringIndex) {
     for (let r = 0; r < this.gridSize; r++) {
       for (let c = 0; c < this.gridSize; c++) {

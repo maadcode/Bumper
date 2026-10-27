@@ -1,10 +1,9 @@
 /**
- * BUMPER - Sistema de Matchmaking y Sincronización Multijugador en Tiempo Real
- * Soporta 3 capas simultáneas de transporte:
- * 1) Internet Global P2P (WebRTC DataChannels + STUN de Google vía PeerJS) -> Jugar por Internet entre distintas casas/redes sin configurar servidores.
- * 2) Servidor WebSocket (server.js) -> Jugar a través de un servidor alojado en la nube (Render/Railway/Glitch/ngrok) o Red Local.
- * 3) BroadcastChannel -> Jugar entre pestañas o ventanas en la misma PC incluso sin conexión a Internet.
- * Si el matchmaking tarda más de 10 segundos, los espacios vacíos se rellenan con Bots.
+ * BUMPER - Sistema de Matchmaking y Sincronización Multijugador Resiliente
+ * - Mantiene identidad persistente por pestaña (sessionStorage) ante recargas (F5) y microcortes.
+ * - Migración automática de Host (Failover) en <400ms si el Host recarga o se desconecta,
+ *   evitando que la partida, los bots o las colisiones se congelen para el resto.
+ * - Reconexión automática a la partida en curso (REJOIN_REQUEST).
  */
 window.Bumper = window.Bumper || {};
 
@@ -15,14 +14,16 @@ class BumperNetwork {
     this.channel = null;
     this.ws = null;
     this.wsConnected = false;
+    this.wsReconnectTimer = null;
 
     // Estado WebRTC P2P por Internet
     this.peer = null;
-    this.p2pConnections = new Map(); // peerId -> DataConnection
+    this.p2pConnections = new Map();
     this.p2pConnected = false;
     this.p2pStatusText = 'Conectando a sala global...';
 
-    this.localPeerId = 'peer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    // Identidad persistente de la pestaña para que al recargar (F5) conserve su vehículo
+    this.localPeerId = this.getOrCreatePersistentPeerId();
     this.joinedAt = 0;
 
     this.inMatchmaking = false;
@@ -30,6 +31,11 @@ class BumperNetwork {
     this.isHost = true;
     this.hostId = this.localPeerId;
     this.roomId = null;
+
+    // Control de latido del Host y migración automática (Failover)
+    this.lastHostPacketTime = 0;
+    this.rejoinPending = false;
+    this.rejoinTimer = 0;
 
     this.elapsedTime = 0;
     this.timeoutSeconds = window.Bumper.Config.MATCHMAKING_TIMEOUT; // 10 segundos
@@ -40,11 +46,25 @@ class BumperNetwork {
     this.onRemoteInputCallback = null;
     this.onWorldStateCallback = null;
     this.onGameEventCallback = null;
+    this.onRejoinSyncRequested = null; // Llamado en el Host cuando un jugador vuelve a entrar tras recargar
 
     this.announceInterval = null;
     this.recentMsgIds = new Set();
 
     this.initTransports();
+  }
+
+  getOrCreatePersistentPeerId() {
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        const saved = sessionStorage.getItem('bumper_peer_id');
+        if (saved) return saved;
+        const created = 'peer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+        sessionStorage.setItem('bumper_peer_id', created);
+        return created;
+      }
+    } catch (e) {}
+    return 'peer_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
   }
 
   initTransports() {
@@ -58,13 +78,18 @@ class BumperNetwork {
       }
     }
 
-    // 2. WebSocket (si se sirve desde server.js en local o en un servidor en la nube)
+    // 2. WebSocket con reconexión automática ante microcortes de red
     if (typeof WebSocket !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
       this.connectWebSocket();
     }
   }
 
   connectWebSocket() {
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+
     try {
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const wsUrl = `${proto}//${window.location.host}`;
@@ -72,6 +97,10 @@ class BumperNetwork {
 
       this.ws.onopen = () => {
         this.wsConnected = true;
+        // Si estábamos en medio de una partida y hubo un microcorte o recarga, pedir sincronización inmediata
+        if (this.inOnlineMatch && this.roomId) {
+          this.sendRejoinRequest();
+        }
       };
 
       this.ws.onmessage = (event) => {
@@ -83,6 +112,8 @@ class BumperNetwork {
 
       this.ws.onclose = () => {
         this.wsConnected = false;
+        // Reconectar automáticamente tras 1s en caso de microcorte
+        this.wsReconnectTimer = setTimeout(() => this.connectWebSocket(), 1000);
       };
 
       this.ws.onerror = () => {
@@ -93,7 +124,7 @@ class BumperNetwork {
     }
   }
 
-  // 3. WebRTC P2P Global por Internet (con servidores STUN públicos para atravesar routers/NAT)
+  // 3. WebRTC P2P Global por Internet
   initInternetP2P() {
     this.cleanupP2P();
 
@@ -115,12 +146,11 @@ class BumperNetwork {
     };
 
     try {
-      // Intentar abrir la sala global en Internet como Host
       const hostPeer = new window.Peer(GLOBAL_LOBBY_HOST_ID, { config: iceConfig });
       this.peer = hostPeer;
 
       hostPeer.on('open', () => {
-        if (!this.inMatchmaking) return;
+        if (!this.inMatchmaking && !this.inOnlineMatch) return;
         this.p2pConnected = true;
         this.p2pStatusText = '🌍 Sala Global en Internet Activa (Host P2P)';
         if (this.onUpdateCallback) this.onUpdateCallback(this.getStatusSnapshot());
@@ -131,8 +161,6 @@ class BumperNetwork {
       });
 
       hostPeer.on('error', (err) => {
-        // Si el ID de la sala global ya está ocupado, significa que OTRO jugador en Internet
-        // ya está buscando partida ahora mismo -> ¡Nos conectamos a su sala como Cliente!
         if (err && err.type === 'unavailable-id') {
           this.connectAsInternetClient(iceConfig);
         } else {
@@ -153,11 +181,11 @@ class BumperNetwork {
         try { this.peer.destroy(); } catch (e) {}
       }
 
-      const clientPeer = new window.Peer(this.localPeerId, { config: iceConfig });
+      const clientPeer = new window.Peer(this.localPeerId + '_' + Math.floor(Math.random() * 999), { config: iceConfig });
       this.peer = clientPeer;
 
       clientPeer.on('open', () => {
-        if (!this.inMatchmaking) return;
+        if (!this.inMatchmaking && !this.inOnlineMatch) return;
         this.p2pStatusText = '🌍 Uniendo a Sala en Internet...';
         const conn = clientPeer.connect(GLOBAL_LOBBY_HOST_ID, { reliable: true });
         this.setupDataConnection(conn, false);
@@ -177,19 +205,27 @@ class BumperNetwork {
       this.p2pConnections.set(conn.peer, conn);
       this.p2pStatusText = `🌍 Conectado por Internet (${this.p2pConnections.size + 1} jugadores P2P)`;
 
-      // Enviar inmediatamente nuestro perfil de jugador al abrir el canal WebRTC
-      conn.send({
-        type: 'LOBBY_JOIN',
-        peer: this.localProfile,
-        senderId: this.localPeerId,
-        msgId: this.localPeerId + '_init_' + Date.now()
-      });
+      if (this.inMatchmaking && this.localProfile) {
+        conn.send({
+          type: 'LOBBY_JOIN',
+          peer: this.localProfile,
+          senderId: this.localPeerId,
+          msgId: this.localPeerId + '_init_' + Date.now()
+        });
+      } else if (this.inOnlineMatch && this.roomId) {
+        conn.send({
+          type: 'REJOIN_REQUEST',
+          roomId: this.roomId,
+          peerId: this.localPeerId,
+          senderId: this.localPeerId,
+          msgId: this.localPeerId + '_rejoin_' + Date.now()
+        });
+      }
 
       if (this.onUpdateCallback) this.onUpdateCallback(this.getStatusSnapshot());
     });
 
     conn.on('data', (data) => {
-      // Si somos el Host P2P en Internet y hay más de 2 jugadores conectados, retransmitir a los demás clientes P2P
       if (isIncomingToHost && this.p2pConnections.size > 1) {
         for (const [peerId, otherConn] of this.p2pConnections.entries()) {
           if (peerId !== conn.peer && otherConn.open) {
@@ -239,6 +275,7 @@ class BumperNetwork {
   startMatchmaking(localPlayerInfo, onUpdate, onComplete) {
     this.inMatchmaking = true;
     this.inOnlineMatch = false;
+    this.rejoinPending = false;
     this.joinedAt = Date.now();
     this.elapsedTime = 0;
     this.isHost = true;
@@ -264,7 +301,6 @@ class BumperNetwork {
       }
     ];
 
-    // Iniciar conexión P2P Global por Internet + Broadcast local/WebSocket
     this.initInternetP2P();
 
     this.broadcast({
@@ -288,9 +324,40 @@ class BumperNetwork {
     }
   }
 
+  /**
+   * Reconecta automáticamente a una partida en curso tras recargar la página (F5) o sufrir un microcorte.
+   * Comienza como Cliente durante 350ms esperando que el Host activo le envíe el estado actual.
+   * Si nadie responde (p. ej. partida de 1 humano + 5 bots), asume el rol de Host automáticamente.
+   */
+  rejoinActiveMatch(roomId, roster) {
+    this.inMatchmaking = false;
+    this.inOnlineMatch = true;
+    this.roomId = roomId;
+    this.lobbyPlayers = roster || [];
+
+    // Empezamos escuchando como cliente para no pisar el estado de quien quedó a cargo mientras recargábamos
+    this.isHost = false;
+    this.rejoinPending = true;
+    this.rejoinTimer = 0.38;
+    this.lastHostPacketTime = Date.now();
+
+    this.initInternetP2P();
+    this.sendRejoinRequest();
+  }
+
+  sendRejoinRequest() {
+    if (!this.roomId) return;
+    this.broadcast({
+      type: 'REJOIN_REQUEST',
+      roomId: this.roomId,
+      peerId: this.localPeerId
+    });
+  }
+
   cancelMatchmaking() {
     this.inMatchmaking = false;
     this.inOnlineMatch = false;
+    this.rejoinPending = false;
     if (this.announceInterval) {
       clearInterval(this.announceInterval);
       this.announceInterval = null;
@@ -305,6 +372,7 @@ class BumperNetwork {
   leaveMatch() {
     this.inMatchmaking = false;
     this.inOnlineMatch = false;
+    this.rejoinPending = false;
     if (this.announceInterval) {
       clearInterval(this.announceInterval);
       this.announceInterval = null;
@@ -376,6 +444,8 @@ class BumperNetwork {
       this.isHost = (msg.hostId === this.localPeerId);
       this.hostId = msg.hostId;
       this.roomId = msg.roomId;
+      this.lobbyPlayers = msg.roster;
+      this.lastHostPacketTime = Date.now();
 
       if (this.announceInterval) {
         clearInterval(this.announceInterval);
@@ -391,24 +461,95 @@ class BumperNetwork {
       }
 
       if (this.onCompleteCallback) {
-        this.onCompleteCallback(msg.roster, msg.filledWithBots, this.isHost);
+        this.onCompleteCallback(msg.roster, msg.filledWithBots, this.isHost, this.roomId);
       }
       return;
     }
 
+    // Mensajes dentro de una partida activa
     if (!this.inOnlineMatch || (msg.roomId && msg.roomId !== this.roomId)) return;
 
-    if (msg.type === 'PLAYER_INPUT' && this.isHost) {
-      if (this.onRemoteInputCallback) {
+    // Si un jugador recargó la página y pide sincronizar su estado (REJOIN_REQUEST)
+    if (msg.type === 'REJOIN_REQUEST') {
+      if (this.isHost && this.onRejoinSyncRequested) {
+        this.onRejoinSyncRequested(msg.peerId);
+      }
+      return;
+    }
+
+    if (msg.type === 'PLAYER_INPUT') {
+      if (this.isHost && this.onRemoteInputCallback) {
         this.onRemoteInputCallback(msg.peerId, msg.input);
       }
-    } else if (msg.type === 'WORLD_STATE' && !this.isHost) {
-      if (this.onWorldStateCallback) {
+      return;
+    }
+
+    if (msg.type === 'WORLD_STATE') {
+      this.lastHostPacketTime = Date.now();
+      this.rejoinPending = false;
+
+      // Desempate determinista si dos nodos intentan ser Host simultáneamente tras un corte o recarga:
+      // Conserva el rol de Host quien tenga la partida más avanzada (menor tiempo restante)
+      // o, a igual tiempo, el ID lexicográficamente menor.
+      if (this.isHost && msg.senderId && msg.senderId !== this.localPeerId) {
+        const incomingTime = msg.state && typeof msg.state.matchTimeRemaining === 'number'
+          ? msg.state.matchTimeRemaining
+          : Infinity;
+        const myTime = typeof this.lastSentMatchTime === 'number'
+          ? this.lastSentMatchTime
+          : Infinity;
+
+        const otherIsMoreAdvanced = incomingTime < myTime - 0.25;
+        const tieBreakWinsOther = Math.abs(incomingTime - myTime) <= 0.25 && msg.senderId.localeCompare(this.localPeerId) < 0;
+
+        if (otherIsMoreAdvanced || tieBreakWinsOther) {
+          this.isHost = false;
+          this.hostId = msg.senderId;
+        }
+      } else if (!this.isHost && msg.senderId) {
+        this.hostId = msg.senderId;
+      }
+
+      if (!this.isHost && this.onWorldStateCallback) {
         this.onWorldStateCallback(msg.state);
       }
-    } else if (msg.type === 'GAME_EVENT' && !this.isHost) {
+      return;
+    }
+
+    if (msg.type === 'GAME_EVENT' && !this.isHost) {
       if (this.onGameEventCallback) {
         this.onGameEventCallback(msg.event);
+      }
+    }
+  }
+
+  /**
+   * Comprueba en cada frame de una partida Online si el Host dejó de enviar paquetes (>400ms)
+   * por haber cerrado la pestaña, recargado o sufrido un corte de red.
+   * En ese caso, este cliente toma el mando de Host instantáneamente para que los bots,
+   * las colisiones y la partida jamás se queden colgados.
+   */
+  checkHostAlive(dt) {
+    if (!this.inOnlineMatch) return;
+
+    if (this.rejoinPending) {
+      this.rejoinTimer -= dt;
+      if (this.rejoinTimer <= 0) {
+        // Nadie respondió al REJOIN_REQUEST -> asumimos el rol de Host y continuamos la partida
+        this.rejoinPending = false;
+        this.isHost = true;
+        this.hostId = this.localPeerId;
+      }
+      return;
+    }
+
+    if (!this.isHost) {
+      const silenceMs = Date.now() - this.lastHostPacketTime;
+      if (silenceMs > 420) {
+        // El Host anterior se desconectó o recargó -> Promoción automática e instantánea a Host
+        this.isHost = true;
+        this.hostId = this.localPeerId;
+        this.lastHostPacketTime = Date.now();
       }
     }
   }
@@ -440,7 +581,7 @@ class BumperNetwork {
         this.finishMatchmakingAsHost(true);
         return;
       }
-    } else if (this.elapsedTime >= this.timeoutSeconds + 1.5) {
+    } else if (this.elapsedTime >= this.timeoutSeconds + 1.2) {
       this.isHost = true;
       this.finishMatchmakingAsHost(true);
       return;
@@ -463,6 +604,7 @@ class BumperNetwork {
   finishMatchmakingAsHost(filledWithBots) {
     this.inMatchmaking = false;
     this.inOnlineMatch = true;
+    this.lastHostPacketTime = Date.now();
 
     if (this.announceInterval) {
       clearInterval(this.announceInterval);
@@ -495,6 +637,8 @@ class BumperNetwork {
       });
     }
 
+    this.lobbyPlayers = finalRoster;
+
     this.broadcast({
       type: 'MATCH_START',
       roomId: this.roomId,
@@ -513,7 +657,7 @@ class BumperNetwork {
     }
 
     if (this.onCompleteCallback) {
-      this.onCompleteCallback(finalRoster, filledWithBots, true);
+      this.onCompleteCallback(finalRoster, filledWithBots, true, this.roomId);
     }
   }
 
@@ -529,6 +673,9 @@ class BumperNetwork {
 
   sendWorldState(state) {
     if (!this.inOnlineMatch || !this.isHost) return;
+    if (state && typeof state.matchTimeRemaining === 'number') {
+      this.lastSentMatchTime = state.matchTimeRemaining;
+    }
     this.broadcast({
       type: 'WORLD_STATE',
       roomId: this.roomId,
@@ -570,21 +717,18 @@ class BumperNetwork {
       msgId: this.localPeerId + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)
     };
 
-    // 1. Canal local entre pestañas/ventanas
     if (this.channel) {
       try {
         this.channel.postMessage(packet);
       } catch (e) {}
     }
 
-    // 2. Servidor WebSocket (LAN o Servidor Cloud)
     if (this.ws && this.wsConnected && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify(packet));
       } catch (e) {}
     }
 
-    // 3. Canales WebRTC P2P por Internet
     for (const conn of this.p2pConnections.values()) {
       if (conn && conn.open) {
         try {
