@@ -1,10 +1,21 @@
 {
-  "name": "bumper-arena-brawler",
-  "version": "1.0.0",
-  "description": "BUMPER - Videojuego de combate vehicular en 2D con vista cenital (top-down) y estilo Arena Brawler",
-  "main": "server.js",
+  "name": "bumper-cars-arena",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.174.0",
+    "zustand": "^5.0.3"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
   }
 }

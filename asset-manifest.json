@@ -1,0 +1,85 @@
+{
+  "project": "Bumper Cars Arena",
+  "track": "3D-Web",
+  "unitScale": "1 unit = 1 meter",
+  "forwardAxis": "-Z",
+  "upAxis": "+Y",
+  "assets": {
+    "car_light": {
+      "path": "models/car_light.glb",
+      "category": "vehicle",
+      "targetHeight": 1.05,
+      "pivot": "bottom-center",
+      "collisionRadius": 1.05,
+      "mass": 1.0,
+      "requiredAnimations": []
+    },
+    "car_medium": {
+      "path": "models/car_medium.glb",
+      "category": "vehicle",
+      "targetHeight": 1.15,
+      "pivot": "bottom-center",
+      "collisionRadius": 1.2,
+      "mass": 1.6,
+      "requiredAnimations": []
+    },
+    "car_heavy": {
+      "path": "models/car_heavy.glb",
+      "category": "vehicle",
+      "targetHeight": 1.3,
+      "pivot": "bottom-center",
+      "collisionRadius": 1.4,
+      "mass": 2.5,
+      "requiredAnimations": []
+    },
+    "powerup_grenade": {
+      "path": "models/powerup_grenade.glb",
+      "category": "powerup",
+      "targetHeight": 0.85,
+      "pivot": "center",
+      "collisionRadius": 0.9,
+      "requiredAnimations": []
+    },
+    "powerup_turbo": {
+      "path": "models/powerup_turbo.glb",
+      "category": "powerup",
+      "targetHeight": 0.85,
+      "pivot": "center",
+      "collisionRadius": 0.9,
+      "requiredAnimations": []
+    },
+    "powerup_anchor": {
+      "path": "models/powerup_anchor.glb",
+      "category": "powerup",
+      "targetHeight": 0.95,
+      "pivot": "center",
+      "collisionRadius": 0.9,
+      "requiredAnimations": []
+    },
+    "proj_grenade": {
+      "path": "models/proj_grenade.glb",
+      "category": "projectile",
+      "targetHeight": 0.55,
+      "pivot": "center",
+      "collisionRadius": 0.35,
+      "requiredAnimations": []
+    }
+  },
+  "proceduralAudio": {
+    "engine": "WebAudioAPI",
+    "module": "src/audio/sfx.ts",
+    "sfxKeys": [
+      "collision",
+      "explosion",
+      "turbo_start",
+      "turbo_hum",
+      "anchor_activate",
+      "arena_warning",
+      "arena_shrink",
+      "fall",
+      "pickup",
+      "victory",
+      "defeat"
+    ]
+  }
+}
